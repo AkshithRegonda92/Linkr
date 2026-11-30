@@ -50,7 +50,33 @@ data class AppStrings(
     val waNoStatuses: String,
     val waFolderNotFound: String,
     val copying: String,
-    val waLimitNote: String
+    val waLimitNote: String,
+    // Save & Share
+    val saveToDevice: String,
+    val shareAudio: String,
+    val savedToDeviceSuccess: String,
+    // Paste Link
+    val pasteLinkLabel: String,
+    val pasteLinkHint: String,
+    val extractAudio: String,
+    val invalidLink: String,
+    // Trimmer presets & loop
+    val presetFull: String,
+    val loopPreview: String,
+    val unsupportedFormatWarning: String,
+    // Storage cleaner
+    val storageTitle: String,
+    val tempCache: String,
+    val clearCache: String,
+    val clearRecents: String,
+    val close: String,
+    // Per-contact ringtone
+    val setForContact: String,
+    val contactSetSuccess: String,
+    val contactsPermissionRequired: String,
+    // Saved files manager
+    val savedFilesTitle: String,
+    val noSavedFiles: String
 )
 
 val EnglishStrings = AppStrings(
@@ -91,7 +117,27 @@ val EnglishStrings = AppStrings(
     waNoStatuses        = "No statuses found. Open a status in WhatsApp first, then come back and refresh.",
     waFolderNotFound    = "Could not find the .Statuses folder inside the selected directory. Please choose WhatsApp/Media or .Statuses directly.",
     copying             = "Copying…",
-    waLimitNote         = "Only viewed video statuses from the last 24 hours appear here."
+    waLimitNote         = "Only viewed video statuses from the last 24 hours appear here.",
+    saveToDevice        = "Save to Device",
+    shareAudio          = "Share Audio",
+    savedToDeviceSuccess= "✓ Saved to Music/RingtoneMaker!",
+    pasteLinkLabel      = "Paste video / audio link",
+    pasteLinkHint       = "https://youtube.com/... or Instagram link",
+    extractAudio        = "Extract Audio",
+    invalidLink         = "Please enter a valid http/https link",
+    presetFull          = "Full",
+    loopPreview         = "Loop",
+    unsupportedFormatWarning = "Format (%s) cannot be losslessly trimmed to .m4a yet. Try an MP4/M4A/AAC source.",
+    storageTitle        = "Storage & Cache",
+    tempCache           = "Temporary Cache",
+    clearCache          = "Clear Cache",
+    clearRecents        = "Clear All Recents",
+    close               = "Close",
+    setForContact       = "Set for Contact",
+    contactSetSuccess   = "✓ Ringtone set for %s!",
+    contactsPermissionRequired = "Contacts permission is needed to assign a ringtone to a contact.",
+    savedFilesTitle     = "Saved Files",
+    noSavedFiles        = "No saved files yet. Use \"Save to Device\" in the trimmer to save audio here."
 )
 
 val TeluguStrings = AppStrings(
@@ -132,7 +178,27 @@ val TeluguStrings = AppStrings(
     waNoStatuses        = "స్టేటస్‌లు ఏవీ కనుగొనబడలేదు. ముందుగా వాట్సాప్‌లో స్టేటస్ చూసి, ఆపై తిరిగి వచ్చి రిఫ్రెష్ చేయండి.",
     waFolderNotFound    = "ఎంచుకున్న ఫోల్డర్‌లో .Statuses ఫోల్డర్ కనుగొనబడలేదు. దయచేసి WhatsApp/Media లేదా .Statuses ఫోల్డర్‌ను ఎంచుకోండి.",
     copying             = "కాపీ అవుతోంది…",
-    waLimitNote         = "గత 24 గంటల్లో మీరు చూసిన వీడియో స్టేటస్‌లు మాత్రమే ఇక్కడ కనిపిస్తాయి."
+    waLimitNote         = "గత 24 గంటల్లో మీరు చూసిన వీడియో స్టేటస్‌లు మాత్రమే ఇక్కడ కనిపిస్తాయి.",
+    saveToDevice        = "డివైస్‌లో సేవ్ చేయి",
+    shareAudio          = "ఆడియో షేర్ చేయి",
+    savedToDeviceSuccess= "✓ Music/RingtoneMaker ఫోల్డర్‌లో సేవ్ చేయబడింది!",
+    pasteLinkLabel      = "వీడియో / ఆడియో లింక్‌ను పేస్ట్ చేయండి",
+    pasteLinkHint       = "https://youtube.com/... లేదా Instagram లింక్",
+    extractAudio        = "ఆడియో పొందండి",
+    invalidLink         = "దయచేసి సరైన http/https లింక్‌ను నమోదు చేయండి",
+    presetFull          = "పూర్తి",
+    loopPreview         = "లూప్",
+    unsupportedFormatWarning = "ఈ ఫార్మాట్ (%s) ను నేరుగా .m4a గా ట్రిమ్ చేయడం సాధ్యం కాదు. దయచేసి MP4/M4A/AAC ఫైల్ ప్రయత్నించండి.",
+    storageTitle        = "స్టోరేజ్ & క్యాష్",
+    tempCache           = "తాత్కాలిక క్యాష్",
+    clearCache          = "క్యాష్ క్లియర్ చేయి",
+    clearRecents        = "ఇటీవలివన్నీ క్లియర్ చేయి",
+    close               = "మూసివేయి",
+    setForContact       = "కాంటాక్ట్‌కు సెట్ చేయి",
+    contactSetSuccess   = "✓ %s కోసం రింగ్‌టోన్ సెట్ చేయబడింది!",
+    contactsPermissionRequired = "కాంటాక్ట్‌కు రింగ్‌టోన్ సెట్ చేయడానికి కాంటాక్ట్స్ అనుమతి అవసరం.",
+    savedFilesTitle     = "సేవ్ చేసిన ఫైల్స్",
+    noSavedFiles        = "ఇంకా ఏ ఫైల్స్ సేవ్ చేయబడలేదు. ఆడియోను ఇక్కడ సేవ్ చేయడానికి ట్రిమ్మర్‌లో \"డివైస్‌లో సేవ్ చేయి\" ఉపయోగించండి."
 )
 
 val LocalStrings = compositionLocalOf { EnglishStrings }

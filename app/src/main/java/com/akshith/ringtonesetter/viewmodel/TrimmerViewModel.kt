@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.media.MediaPlayer
 import android.net.Uri
+import androidx.core.content.FileProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,10 @@ class TrimmerViewModel(application: Application) : AndroidViewModel(application)
     // ── Audio metadata ───────────────────────────────────────────────────────
     var durationMs by mutableFloatStateOf(0f)
         private set
+    var waveform by mutableStateOf<List<Float>>(emptyList())
+        private set
+    var unsupportedMime by mutableStateOf<String?>(null)
+        private set
 
     // ── Trim range (in milliseconds) ─────────────────────────────────────────
     var range by mutableStateOf(0f..1f)
@@ -46,6 +51,7 @@ class TrimmerViewModel(application: Application) : AndroidViewModel(application)
         private set
     var currentPositionMs by mutableFloatStateOf(0f)
         private set
+    var isLooping by mutableStateOf(false)
     var isBusy by mutableStateOf(false)
         private set
     var status by mutableStateOf<TrimStatus>(TrimStatus.Idle)
@@ -70,7 +76,13 @@ class TrimmerViewModel(application: Application) : AndroidViewModel(application)
         stopPreview()
         viewModelScope.launch {
             durationMs = 0f
+            waveform = emptyList()
+            unsupportedMime = null
             val d = withContext(Dispatchers.IO) { AudioTools.durationMs(context, uri) }.toFloat()
+            val mime = withContext(Dispatchers.IO) { AudioTools.audioCodecMime(context, uri) }
+            if (mime == "audio/opus" || mime == "audio/vorbis") {
+                unsupportedMime = mime
+            }
             durationMs = d
             // Default to first 30 s (typical ringtone length) or full track if shorter
             range = 0f..minOf(30_000f, d)
@@ -81,6 +93,11 @@ class TrimmerViewModel(application: Application) : AndroidViewModel(application)
                 ?.substringBeforeLast('.')
                 ?.take(50)
                 ?: "My Ringtone"
+
+            // Extract waveform asynchronously so the trimmer opens immediately
+            waveform = withContext(Dispatchers.IO) {
+                AudioTools.extractWaveform(context, uri, 72)
+            }
         }
     }
 
@@ -89,6 +106,38 @@ class TrimmerViewModel(application: Application) : AndroidViewModel(application)
         if (isPlaying || isPaused) stopPreview()
         range = newRange
         currentPositionMs = newRange.start
+    }
+
+    /** Fine-tune start handle by [deltaMs] (e.g. -1000f or +1000f), keeping at least 1 s selection. */
+    fun nudgeStart(deltaMs: Float) {
+        if (durationMs <= 0f) return
+        val maxStart = (range.endInclusive - 1000f).coerceAtLeast(0f)
+        val newStart = (range.start + deltaMs).coerceIn(0f, maxStart)
+        updateRange(newStart..range.endInclusive)
+    }
+
+    /** Fine-tune end handle by [deltaMs] (e.g. -1000f or +1000f), keeping at least 1 s selection. */
+    fun nudgeEnd(deltaMs: Float) {
+        if (durationMs <= 0f) return
+        val minEnd = (range.start + 1000f).coerceAtMost(durationMs)
+        val newEnd = (range.endInclusive + deltaMs).coerceIn(minEnd, durationMs)
+        updateRange(range.start..newEnd)
+    }
+
+    /** Snap selection to a preset length in ms, or null for the full track. */
+    fun applyPreset(presetDurationMs: Float?) {
+        if (durationMs <= 0f) return
+        if (presetDurationMs == null || presetDurationMs >= durationMs) {
+            updateRange(0f..durationMs)
+            return
+        }
+        val start = if (range.start + presetDurationMs <= durationMs) {
+            range.start
+        } else {
+            (durationMs - presetDurationMs).coerceAtLeast(0f)
+        }
+        val end = (start + presetDurationMs).coerceAtMost(durationMs)
+        updateRange(start..end)
     }
 
     /**
@@ -157,8 +206,13 @@ class TrimmerViewModel(application: Application) : AndroidViewModel(application)
 
                 currentPositionMs = pos.coerceIn(range.start, range.endInclusive)
                 if (pos >= range.endInclusive) {
-                    stopPreview()
-                    break
+                    if (isLooping) {
+                        mediaPlayer?.seekTo(range.start.toInt())
+                        currentPositionMs = range.start
+                    } else {
+                        stopPreview()
+                        break
+                    }
                 }
                 delay(80L)
             }
@@ -218,6 +272,118 @@ class TrimmerViewModel(application: Application) : AndroidViewModel(application)
                 }
                 onSaved()
                 status = TrimStatus.Success(strings.soundSetSuccess)
+            } catch (e: Exception) {
+                status = TrimStatus.Error(
+                    message = e.message ?: strings.error,
+                    retryable = true
+                )
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
+    /** Trim the audio and save it to local device storage (Music/RingtoneMaker). */
+    fun saveToDevice(
+        context: Context,
+        uri: Uri,
+        strings: AppStrings,
+        onSaved: () -> Unit = {}
+    ) {
+        if (isBusy) return
+        stopPreview()
+        val name = soundName.trim().ifEmpty { "My Ringtone" }
+        val startMs = range.start.toLong()
+        val endMs = range.endInclusive.toLong()
+
+        viewModelScope.launch {
+            isBusy = true
+            status = TrimStatus.Processing
+            try {
+                val out = File(context.cacheDir, "output.m4a")
+                withContext(Dispatchers.IO) {
+                    AudioTools.extractTrimmed(context, uri, startMs, endMs, out)
+                    AudioTools.saveToDevice(context, out, name)
+                    HistoryManager.addHistoryItem(context, out, name, (endMs - startMs).coerceAtLeast(0L))
+                }
+                onSaved()
+                status = TrimStatus.Success(strings.savedToDeviceSuccess)
+            } catch (e: Exception) {
+                status = TrimStatus.Error(
+                    message = e.message ?: strings.error,
+                    retryable = true
+                )
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
+    /** Trim the audio and assign it as the custom ringtone for [contactUri]. */
+    fun setForContact(
+        context: Context,
+        uri: Uri,
+        contactUri: Uri,
+        strings: AppStrings,
+        onSaved: () -> Unit = {}
+    ) {
+        if (isBusy) return
+        stopPreview()
+        val name = soundName.trim().ifEmpty { "My Ringtone" }
+        val startMs = range.start.toLong()
+        val endMs = range.endInclusive.toLong()
+
+        viewModelScope.launch {
+            isBusy = true
+            status = TrimStatus.Processing
+            try {
+                val out = File(context.cacheDir, "output.m4a")
+                val contactName = withContext(Dispatchers.IO) {
+                    AudioTools.extractTrimmed(context, uri, startMs, endMs, out)
+                    val cName = AudioTools.setForContact(context, out, name, contactUri)
+                    HistoryManager.addHistoryItem(context, out, name, (endMs - startMs).coerceAtLeast(0L))
+                    cName
+                }
+                onSaved()
+                status = TrimStatus.Success(strings.contactSetSuccess.format(contactName))
+            } catch (e: Exception) {
+                status = TrimStatus.Error(
+                    message = e.message ?: strings.error,
+                    retryable = true
+                )
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
+    /** Trim the audio to a shareable cache file and return a FileProvider URI. */
+    fun prepareShare(
+        context: Context,
+        uri: Uri,
+        strings: AppStrings,
+        onReady: (Uri) -> Unit
+    ) {
+        if (isBusy) return
+        stopPreview()
+        val safeName = soundName.trim().ifEmpty { "My_Ringtone" }
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val startMs = range.start.toLong()
+        val endMs = range.endInclusive.toLong()
+
+        viewModelScope.launch {
+            isBusy = true
+            status = TrimStatus.Processing
+            try {
+                val shareUri = withContext(Dispatchers.IO) {
+                    context.cacheDir.listFiles { f -> f.isFile && f.name.startsWith("share_") }
+                        ?.forEach { it.delete() }
+                    val out = File(context.cacheDir, "share_${safeName}.m4a")
+                    AudioTools.extractTrimmed(context, uri, startMs, endMs, out)
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", out)
+                }
+                status = TrimStatus.Idle
+                onReady(shareUri)
             } catch (e: Exception) {
                 status = TrimStatus.Error(
                     message = e.message ?: strings.error,

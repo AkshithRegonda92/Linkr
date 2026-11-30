@@ -73,6 +73,32 @@ object HistoryManager {
         saveHistory(context, current.filterNot { it.id == id })
     }
 
+    fun clearAllHistory(context: Context) {
+        File(context.filesDir, "history").deleteRecursively()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_ITEMS)
+            .apply()
+    }
+
+    fun getHistorySizeBytes(context: Context): Long {
+        return folderSize(File(context.filesDir, "history"))
+    }
+
+    fun getCacheSizeBytes(context: Context): Long {
+        return folderSize(context.cacheDir)
+    }
+
+    fun clearAppCache(context: Context) {
+        context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+    }
+
+    private fun folderSize(dir: File): Long {
+        if (!dir.exists()) return 0L
+        if (dir.isFile) return dir.length()
+        return dir.listFiles()?.sumOf { folderSize(it) } ?: 0L
+    }
+
     private fun saveHistory(context: Context, items: List<HistoryItem>) {
         val arr = JSONArray()
         items.forEach { item ->

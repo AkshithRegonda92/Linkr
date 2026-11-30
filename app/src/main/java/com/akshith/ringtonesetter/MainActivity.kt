@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
                                 prefs.edit().putBoolean("dark_mode", next).apply()
                             },
                             onFilePicked     = { sharedIntent = Shared.Media(it) },
+                            onLinkEntered    = { sharedIntent = Shared.Link(it) },
                             onClearShared    = { sharedIntent = null }
                         )
                     }

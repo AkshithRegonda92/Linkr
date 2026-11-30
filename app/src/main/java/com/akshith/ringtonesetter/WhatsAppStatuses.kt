@@ -3,10 +3,12 @@ package com.akshith.ringtonesetter
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.text.format.DateUtils
 import android.text.format.Formatter
+import android.util.LruCache
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,6 +68,7 @@ class FolderNotFoundException : Exception("Could not find .Statuses folder")
 object WhatsAppStatusHelper {
     private const val PREFS_NAME = "wa_statuses_prefs"
     private val VIDEO_EXTENSIONS = setOf("mp4", "3gp", "mkv", "webm")
+    private val thumbnailCache = LruCache<String, Bitmap>(50)
 
     fun getSavedTreeUri(context: Context, app: WhatsAppApp): Uri? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -184,11 +187,32 @@ object WhatsAppStatusHelper {
     }
 
     fun loadThumbnail(context: Context, uri: Uri): Bitmap? {
-        return try {
+        val key = uri.toString()
+        thumbnailCache.get(key)?.let { return it }
+
+        val mmr = MediaMetadataRetriever()
+        val bitmap = try {
+            mmr.setDataSource(context, uri)
+            mmr.getScaledFrameAtTime(
+                0L,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                256,
+                256
+            ) ?: mmr.getFrameAtTime(0L)
+        } catch (_: Exception) {
+            null
+        } finally {
+            try { mmr.release() } catch (_: Exception) {}
+        } ?: try {
             context.contentResolver.loadThumbnail(uri, Size(256, 256), null)
         } catch (_: Exception) {
             null
         }
+
+        if (bitmap != null) {
+            thumbnailCache.put(key, bitmap)
+        }
+        return bitmap
     }
 }
 

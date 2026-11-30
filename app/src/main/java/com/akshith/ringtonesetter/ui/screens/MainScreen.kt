@@ -1,6 +1,15 @@
 package com.akshith.ringtonesetter.ui.screens
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.text.format.Formatter
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -17,14 +26,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.akshith.ringtonesetter.Downloader
 import com.akshith.ringtonesetter.HistoryItem
 import com.akshith.ringtonesetter.Language
 import com.akshith.ringtonesetter.LocalStrings
+import com.akshith.ringtonesetter.R
 import com.akshith.ringtonesetter.Shared
 import com.akshith.ringtonesetter.StatusesScreen
 import com.akshith.ringtonesetter.ui.components.DownloadProgressView
@@ -43,12 +55,15 @@ fun MainScreen(
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
     onFilePicked: (Uri) -> Unit,
+    onLinkEntered: (String) -> Unit,
     onClearShared: () -> Unit,
     mainVm: MainViewModel = viewModel(),
     trimmerVm: TrimmerViewModel = viewModel()
 ) {
     val s = LocalStrings.current
     var showStatuses by remember { mutableStateOf(false) }
+    var showSavedFiles by remember { mutableStateOf(false) }
+    var showStorageDialog by remember { mutableStateOf(false) }
     val pickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri -> uri?.let { onFilePicked(it) } }
@@ -58,6 +73,17 @@ fun MainScreen(
             onBack = { showStatuses = false },
             onFilePicked = { uri ->
                 showStatuses = false
+                onFilePicked(uri)
+            }
+        )
+        return
+    }
+
+    if (shared == null && showSavedFiles) {
+        SavedFilesScreen(
+            onBack = { showSavedFiles = false },
+            onFilePicked = { uri ->
+                showSavedFiles = false
                 onFilePicked(uri)
             }
         )
@@ -84,6 +110,17 @@ fun MainScreen(
                 },
                 title = { Text(s.appName) },
                 actions = {
+                    if (shared == null) {
+                        IconButton(onClick = {
+                            mainVm.refreshStorageInfo()
+                            showStorageDialog = true
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.CleaningServices,
+                                contentDescription = s.storageTitle
+                            )
+                        }
+                    }
                     IconButton(onClick = onToggleTheme) {
                         Icon(
                             imageVector = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
@@ -115,19 +152,43 @@ fun MainScreen(
                 // ── Home / Empty state + Recents ──────────────────────────────
                 shared == null -> {
                     EmptyState(
-                        prompt       = s.sharePrompt,
-                        pickText     = s.pickFile,
-                        statusesText = s.waStatusesTitle,
-                        onPick       = { pickerLauncher.launch("video/* audio/*") },
-                        onStatuses   = { showStatuses = true }
+                        prompt         = s.sharePrompt,
+                        pasteLinkLabel = s.pasteLinkLabel,
+                        pasteLinkHint  = s.pasteLinkHint,
+                        extractText    = s.extractAudio,
+                        invalidLinkMsg = s.invalidLink,
+                        pickText       = s.pickFile,
+                        statusesText   = s.waStatusesTitle,
+                        savedFilesText = s.savedFilesTitle,
+                        onExtractLink  = onLinkEntered,
+                        onPick         = { pickerLauncher.launch("video/* audio/*") },
+                        onStatuses     = { showStatuses = true },
+                        onSavedFiles   = { showSavedFiles = true }
                     )
 
                     if (mainVm.historyItems.isNotEmpty()) {
+                        val context = LocalContext.current
                         RecentsSection(
                             title     = s.recents,
                             subtitle  = s.tapToUse,
                             items     = mainVm.historyItems,
                             onSelect  = { item -> onFilePicked(Uri.fromFile(File(item.filePath))) },
+                            onShare   = { item ->
+                                val file = File(item.filePath)
+                                if (file.exists()) {
+                                    val shareUri = FileProvider.getUriForFile(
+                                        context,
+                                        "${context.packageName}.fileprovider",
+                                        file
+                                    )
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "audio/mp4"
+                                        putExtra(Intent.EXTRA_STREAM, shareUri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, s.shareAudio))
+                                }
+                            },
                             onDelete  = { item -> mainVm.deleteHistory(item.id) }
                         )
                     }
@@ -144,7 +205,23 @@ fun MainScreen(
 
                 // ── Shared link: download then trim ───────────────────────────
                 shared is Shared.Link -> {
-                    LaunchedEffect(shared.url) { mainVm.startDownload(shared.url) }
+                    val context = LocalContext.current
+                    val notifLauncher = rememberLauncherForActivityResult(
+                        ActivityResultContracts.RequestPermission()
+                    ) { /* Notification appears automatically on next progress tick if granted */ }
+
+                    LaunchedEffect(shared.url) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!granted) {
+                                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                        mainVm.startDownload(shared.url)
+                    }
 
                     when (val dl = mainVm.downloadState) {
                         is DownloadState.Idle,
@@ -173,36 +250,164 @@ fun MainScreen(
             }
         }
     }
+
+    if (showStorageDialog) {
+        val context = LocalContext.current
+        AlertDialog(
+            onDismissRequest = { showStorageDialog = false },
+            icon = { Icon(Icons.Default.CleaningServices, contentDescription = null) },
+            title = { Text(s.storageTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(s.tempCache, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = Formatter.formatShortFileSize(context, mainVm.cacheSizeBytes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { mainVm.clearCache() },
+                            enabled = mainVm.cacheSizeBytes > 0L
+                        ) {
+                            Text(s.clearCache)
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(s.recents, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = Formatter.formatShortFileSize(context, mainVm.recentsSizeBytes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { mainVm.clearAllHistory() },
+                            enabled = mainVm.recentsSizeBytes > 0L
+                        ) {
+                            Text(s.clearRecents)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStorageDialog = false }) {
+                    Text(s.close)
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun EmptyState(
     prompt: String,
+    pasteLinkLabel: String,
+    pasteLinkHint: String,
+    extractText: String,
+    invalidLinkMsg: String,
     pickText: String,
     statusesText: String,
+    savedFilesText: String,
+    onExtractLink: (String) -> Unit,
     onPick: () -> Unit,
-    onStatuses: () -> Unit
+    onStatuses: () -> Unit,
+    onSavedFiles: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
+    var linkText by remember { mutableStateOf("") }
+    var linkError by remember { mutableStateOf<String?>(null) }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
-            modifier = Modifier.padding(28.dp),
+            modifier = Modifier.padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.Share,
                 contentDescription = null,
-                modifier = Modifier.size(52.dp),
+                modifier = Modifier.size(44.dp),
                 tint = MaterialTheme.colorScheme.primary
             )
             Text(
                 text = prompt,
                 textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.bodyLarge
+                style = MaterialTheme.typography.bodyMedium
             )
+
+            OutlinedTextField(
+                value = linkText,
+                onValueChange = {
+                    linkText = it
+                    if (linkError != null) linkError = null
+                },
+                label = { Text(pasteLinkLabel) },
+                placeholder = { Text(pasteLinkHint) },
+                singleLine = true,
+                isError = linkError != null,
+                supportingText = linkError?.let { err -> { Text(err) } },
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                leadingIcon = {
+                    Icon(Icons.Default.Link, contentDescription = null)
+                },
+                trailingIcon = {
+                    if (linkText.isNotEmpty()) {
+                        IconButton(onClick = {
+                            linkText = ""
+                            linkError = null
+                        }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear")
+                        }
+                    } else {
+                        IconButton(onClick = {
+                            clipboard.getText()?.text?.let { pasted ->
+                                linkText = pasted
+                                linkError = null
+                            }
+                        }) {
+                            Icon(Icons.Default.ContentPaste, contentDescription = "Paste")
+                        }
+                    }
+                }
+            )
+
+            Button(
+                onClick = {
+                    val extracted = Downloader.findUrl(linkText.trim())
+                    if (extracted != null) {
+                        linkError = null
+                        onExtractLink(extracted)
+                    } else {
+                        linkError = invalidLinkMsg
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                contentPadding = PaddingValues(vertical = 12.dp)
+            ) {
+                Icon(Icons.Default.Download, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(extractText)
+            }
         }
     }
 
@@ -223,9 +428,24 @@ private fun EmptyState(
         shape = MaterialTheme.shapes.medium,
         contentPadding = PaddingValues(vertical = 14.dp)
     ) {
-        Icon(Icons.Default.VideoLibrary, contentDescription = null)
+        Icon(
+            painter = painterResource(id = R.drawable.ic_whatsapp),
+            contentDescription = null,
+            modifier = Modifier.size(20.dp)
+        )
         Spacer(Modifier.width(8.dp))
         Text(statusesText)
+    }
+
+    OutlinedButton(
+        onClick = onSavedFiles,
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        contentPadding = PaddingValues(vertical = 14.dp)
+    ) {
+        Icon(Icons.Default.LibraryMusic, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text(savedFilesText)
     }
 }
 
@@ -235,6 +455,7 @@ private fun RecentsSection(
     subtitle: String,
     items: List<HistoryItem>,
     onSelect: (HistoryItem) -> Unit,
+    onShare: (HistoryItem) -> Unit,
     onDelete: (HistoryItem) -> Unit
 ) {
     Column(
@@ -304,6 +525,13 @@ private fun RecentsSection(
                         )
                     }
 
+                    IconButton(onClick = { onShare(item) }) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Share",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     IconButton(onClick = { onDelete(item) }) {
                         Icon(
                             imageVector = Icons.Default.DeleteOutline,
